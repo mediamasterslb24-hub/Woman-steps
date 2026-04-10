@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="utf-8">
+    <title>Aid Map Lebanon | مع بعض بنكبر</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" />
+    <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+    <style>
+        body { margin: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #1a1a1a; color: white; overflow: hidden; }
+        
+        /* --- 1. الشريط العلوي المعدل --- */
+        .header-bar {
+            position: fixed; top: 0; left: 0; width: 100%; height: 80px;
+            background: #000; z-index: 9999;
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 0 20px; box-sizing: border-box; border-bottom: 3px solid #e74c3c;
+        }
+        
+        .header-right { display: flex; align-items: center; gap: 15px; }
+        .header-title { font-size: 22px; font-weight: bold; color: #e74c3c; border-right: 4px solid #e74c3c; padding-right: 10px; }
+
+        /* --- 2. نظام إشعارات البرداية (Dropdown) --- */
+        .notif-wrapper { position: relative; }
+        .notif-bell { 
+            font-size: 24px; color: white; cursor: pointer; position: relative; 
+            padding: 10px; transition: 0.3s;
+        }
+        .notif-bell:hover { color: #e74c3c; }
+        .notif-badge { 
+            position: absolute; top: 0; right: 0; background: #e74c3c; 
+            color: white; font-size: 12px; padding: 2px 6px; border-radius: 50%; display: none;
+        }
+
+        .notif-dropdown {
+            position: absolute; top: 60px; left: 0; width: 320px; 
+            background: #222; border: 1px solid #444; border-radius: 10px;
+            max-height: 400px; overflow-y: auto; display: none; /* مخفي افتراضياً */
+            box-shadow: 0 10px 30px rgba(0,0,0,0.8); z-index: 10000;
+            animation: slideDown 0.4s ease-out;
+        }
+        @keyframes slideDown { from { transform: translateY(-20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+
+        .notif-item { 
+            padding: 12px; border-bottom: 1px solid #333; font-size: 14px; 
+            display: flex; flex-direction: column; gap: 4px; transition: 0.2s;
+        }
+        .notif-item:hover { background: #333; }
+        .notif-item b { color: #e74c3c; }
+        .notif-item span { color: #2ecc71; font-size: 12px; }
+
+        /* --- بقية التنسيقات --- */
+        #map { position: absolute; top: 80px; left: 0; width: 100%; height: calc(100vh - 80px); z-index: 1; }
+        .form { 
+            position: absolute; top: 100px; right: 20px; background: rgba(255, 255, 255, 0.98); 
+            padding: 25px; border-radius: 20px; width: 320px; z-index: 5000; 
+            box-shadow: 0 10px 40px rgba(0,0,0,0.5); max-height: 80vh; overflow-y: auto; color: #333;
+        }
+        .phone-link { 
+            color: #2ecc71; text-decoration: none; font-weight: bold; font-size: 16px;
+            border: 2px solid #2ecc71; padding: 8px 15px; border-radius: 25px; transition: 0.3s;
+        }
+        .phone-link:hover { background: #2ecc71; color: #000; }
+        input, select, button { width: 100%; margin-top: 10px; padding: 10px; border-radius: 8px; border: 1px solid #ccc; font-size: 14px; }
+        button { background: #e74c3c; color: white; border: none; cursor: pointer; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div class="header-bar">
+    <div class="header-right">
+        <div class="header-title">مع بعض بنكبر 🇱🇧</div>
+        
+        <div class="notif-wrapper">
+            <div class="notif-bell" onclick="toggleNotifs()">
+                <i class="fas fa-bell"></i>
+                <div id="notif-badge" class="notif-badge">0</div>
+            </div>
+            <div id="notif-dropdown" class="notif-dropdown">
+                <div style="padding: 10px; text-align: center; border-bottom: 1px solid #444; font-weight: bold;">الطلبات الأخيرة</div>
+                <div id="notif-list">
+                    </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="header-nav-items">
+        <a href="https://wa.me/96170028286" target="_blank" class="phone-link">📞 واتساب: 70 028 286</a>
+    </div>
+</div>
+
+<div id="map"></div>
+
+<div class="form">
+    <h3 style="text-align: center; margin-top: 0;">تسجيل طلب مساعدة</h3>
+    <input id="username" placeholder="الاسم أو اسم المركز">
+    <input id="phone" placeholder="رقم التواصل">
+    <label style="font-size: 12px; font-weight: bold;">نوع الحاجة:</label>
+    <select id="category">
+        <option value="مواد غذائية">🍎 مواد غذائية</option>
+        <option value="أدوية">💊 أدوية</option>
+        <option value="حليب وحفاضات">🍼 حليب وحفاضات أطفال</option>
+        <option value="ثياب وفرش">👕 ثياب وحرامات</option>
+    </select>
+    <label style="font-size: 12px; font-weight: bold;">المنطقة:</label>
+    <select id="mainSelect"><option value="all">اختر القضاء...</option></select>
+    <button onclick="addUserLocation()" style="background: #27ae60;">📍 حدد موقعي</button>
+    <button onclick="addRequest()" style="margin-top: 15px;">إرسال الطلب</button>
+</div>
+
+<script>
+    // إعدادات Firebase
+    const firebaseConfig = {
+        apiKey: "AIzaSyCXF_pquA51xXLtKQOcD3k6wTA0muXQFbI",
+        authDomain: "aidmaplebanon-b7bf9.firebaseapp.com",
+        projectId: "aidmaplebanon-b7bf9",
+        storageBucket: "aidmaplebanon-b7bf9.appspot.com",
+        messagingSenderId: "1073837686005",
+        appId: "1:1073837686005:web:b7ddf450d79b248cb919bc"
+    };
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.firestore();
+
+    // إعداد الخريطة
+    var map = L.map('map').setView([33.89, 35.5], 9);
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png').addTo(map);
+
+    let currentSelectedCoords = null;
+    let unreadCount = 0;
+
+    // فتح وإغلاق البرداية
+    function toggleNotifs() {
+        const dropdown = document.getElementById('notif-dropdown');
+        dropdown.style.display = dropdown.style.display === 'block' ? 'none' : 'block';
+        if (dropdown.style.display === 'block') {
+            unreadCount = 0;
+            updateBadge();
+        }
+    }
+
+    function updateBadge() {
+        const badge = document.getElementById('notif-badge');
+        badge.textContent = unreadCount;
+        badge.style.display = unreadCount > 0 ? 'block' : 'none';
+    }
+
+    // إضافة طلب للبرداية
+    function addNotifToUI(data) {
+        const list = document.getElementById('notif-list');
+        const item = document.createElement('div');
+        item.className = 'notif-item';
+        item.innerHTML = `
+            <b>${data.username}</b>
+            <div>يحتاج: ${data.category}</div>
+            <span>📍 ${data.district || 'لبنان'}</span>
+        `;
+        list.prepend(item); // إضافة الجديد في الأعلى
+        
+        unreadCount++;
+        updateBadge();
+    }
+
+    // مراقبة الطلبات الجديدة
+    let isFirstLoad = true;
+    db.collection("requests").orderBy("createdAt", "desc").onSnapshot(snapshot => {
+        snapshot.docChanges().forEach(change => {
+            if (change.type === "added") {
+                const data = change.doc.data();
+                // إضافة الماركر على الخريطة
+                const color = data.urgency === "Critical" ? "#ff0000" : "#ff8c00";
+                L.circle([data.lat, data.lng], { color: color, radius: 450 }).addTo(map)
+                .bindPopup(`<b>${data.category}</b><br>${data.username}`);
+
+                // إضافة للإشعارات إذا لم يكن التحميل الأول
+                if (!isFirstLoad) {
+                    addNotifToUI(data);
+                }
+            }
+        });
+        isFirstLoad = false;
+    });
+
+    // وظائف الفورم والموقع (نفس الكود السابق)
+    const centers = { "بيروت": [33.89, 35.49], "بعبدا": [33.83, 35.54], "المتن": [33.89, 35.61], "طرابلس": [34.44, 35.84], "صيدا": [33.56, 35.37], "صور": [33.27, 35.20], "زحلة": [33.84, 35.90], "عكار": [34.55, 36.07] };
+    const sel = document.getElementById("mainSelect");
+    Object.keys(centers).sort().forEach(c => { let opt = document.createElement("option"); opt.value = c; opt.textContent = c; sel.appendChild(opt); });
+
+    function addUserLocation() {
+        navigator.geolocation.getCurrentPosition(p => {
+            currentSelectedCoords = [p.coords.latitude, p.coords.longitude];
+            L.circle(currentSelectedCoords, { color: '#2ecc71', radius: 400 }).addTo(map);
+            map.setView(currentSelectedCoords, 13);
+        });
+    }
+
+    function addRequest() {
+        const user = document.getElementById("username").value;
+        const phone = document.getElementById("phone").value;
+        const cat = document.getElementById("category").value;
+        if (!user || !currentSelectedCoords) return alert("حدد الموقع أولاً!");
+
+        db.collection("requests").add({
+            username: user, phone: phone, category: cat,
+            lat: currentSelectedCoords[0], lng: currentSelectedCoords[1],
+            district: sel.value, createdAt: Date.now()
+        }).then(() => alert("تم الإرسال!"));
+    }
+</script>
+</body>
+</html>
